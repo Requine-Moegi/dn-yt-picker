@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -19,10 +20,12 @@ from pathlib import Path
 APP_NAME = "dn-yt-picker"
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / APP_NAME
 STATE_FILE = DATA_DIR / "state.json"
-DEFAULT_OUT = Path.home() / "Music" / "DN-YT-Import"
-DEFAULT_EXPORT_URL = "https://music.bloodstream-cafe.xyz/api/v3/plugins/ext/wanted-export/export"
+DEFAULT_ZIPS = Path.home() / "Music" / "DN-YT-Import-zips"
+DEFAULT_DN_BASE = "https://music.bloodstream-cafe.xyz"
+EXPORT_PATH = "/api/v3/plugins/ext/wanted-export/export"
+DEFAULT_EXPORT_URL = DEFAULT_DN_BASE + EXPORT_PATH
 DOWNLOADS_DIR = Path.home() / "Downloads"
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 
 _lock = threading.RLock()
 
@@ -30,8 +33,8 @@ _lock = threading.RLock()
 # ---------------------------------------------------------------- state
 
 def _fresh_state():
-    return {"version": 1, "settings": {"out_dir": str(DEFAULT_OUT), "zips_dir": str(DEFAULT_OUT) + "-zips",
-                                       "tag_mbids": True, "export_url": DEFAULT_EXPORT_URL},
+    return {"version": 1, "settings": {"zips_dir": str(DEFAULT_ZIPS), "tag_mbids": True,
+                                       "dn_base": DEFAULT_DN_BASE},
             "entries": {}, "order": []}
 
 
@@ -51,6 +54,163 @@ def save_state(st):
     tmp = STATE_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, STATE_FILE)
+
+
+
+# ---------------------------------------------------------------- DroppedNeedle login (local, 0600)
+
+def config_dir():
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / APP_NAME
+
+
+def creds_file():
+    return config_dir() / "credentials.json"
+
+
+def load_credentials():
+    """Read the local login file. Never log the result."""
+    path = creds_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {}
+        return {
+            "base_url": str(data.get("base_url") or DEFAULT_DN_BASE).strip().rstrip("/"),
+            "username": str(data.get("username") or "").strip(),
+            "password": str(data.get("password") or ""),
+        }
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        return {}
+
+
+def credentials_ready(creds=None):
+    creds = creds if creds is not None else load_credentials()
+    return bool(creds.get("username") and creds.get("password") and creds.get("base_url"))
+
+
+def credentials_public(creds=None):
+    """Status for the UI: no password."""
+    creds = creds if creds is not None else load_credentials()
+    return {
+        "configured": credentials_ready(creds),
+        "username": creds.get("username") or "",
+        "base_url": creds.get("base_url") or DEFAULT_DN_BASE,
+        "has_password": bool(creds.get("password")),
+    }
+
+
+def save_credentials(username, password, base_url=None, keep_password=True):
+    """Write ~/.config/dn-yt-picker/credentials.json as 0600. Empty username forgets the file."""
+    existing = load_credentials()
+    username = (username or "").strip()
+    if keep_password and not password:
+        password = existing.get("password") or ""
+    base = (base_url or existing.get("base_url") or DEFAULT_DN_BASE).strip().rstrip("/")
+    if base and not base.startswith(("https://", "http://")):
+        raise ValueError("The DroppedNeedle address must start with https:// or http://")
+    path = creds_file()
+    if not username:
+        if path.exists():
+            path.unlink()
+        return
+    d = config_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    tmp = path.with_suffix(".tmp")
+    payload = {"base_url": base, "username": username, "password": password or ""}
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=1)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    os.chmod(path, 0o600)
+
+
+class DnAuthError(ValueError):
+    pass
+
+
+def _http_json(method, url, body=None, token=None, timeout=30):
+    data = None if body is None else json.dumps(body).encode()
+    headers = {"User-Agent": f"dn-yt-picker/{VERSION}", "Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            return resp.status, json.loads(raw) if raw else None
+    except urllib.error.HTTPError as exc:
+        raw = exc.read() if exc.fp else b""
+        try:
+            parsed = json.loads(raw) if raw else None
+        except Exception:
+            parsed = None
+        return exc.code, parsed
+
+
+def dn_login(base_url, username, password):
+    """Sign in the same way the wanted-export plugin does. Returns a bearer token."""
+    code, data = _http_json(
+        "POST",
+        base_url.rstrip("/") + "/api/v3/auth/login",
+        {"username": username, "password": password, "transport": "bearer"},
+        timeout=20,
+    )
+    if code == 401:
+        raise DnAuthError("DroppedNeedle refused the username or password.")
+    if code == 403:
+        raise DnAuthError("Password sign-in is turned off on this DroppedNeedle, or this account cannot use it.")
+    if code != 200 or not isinstance(data, dict) or not data.get("token"):
+        raise DnAuthError("DroppedNeedle sign-in failed (HTTP %s)." % code)
+    return data["token"]
+
+
+def fetch_export_json(base_url, token, refresh=False, timeout=30):
+    url = base_url.rstrip("/") + EXPORT_PATH
+    if refresh:
+        url += ("&" if "?" in url else "?") + "refresh=1"
+    code, data = _http_json("GET", url, token=token, timeout=timeout)
+    if code == 401:
+        raise DnAuthError("DroppedNeedle did not accept the session. Check the username and password.")
+    if code == 403:
+        raise DnAuthError("That account is not an admin. The export is admin-only.")
+    if code == 404:
+        raise DnAuthError("The wanted-export plugin is not enabled, or the address is wrong.")
+    if code == 202:
+        raise DnAuthError("The first export is still being built. Press Refresh in a minute.")
+    if code != 200:
+        raise DnAuthError("Could not read the wanted list (HTTP %s)." % code)
+    if isinstance(data, dict) and data.get("error"):
+        raise DnAuthError(str(data["error"]))
+    return data
+
+
+def fetch_wanted(refresh=False):
+    """Log in with the saved credentials and return parsed wanted entries (and the raw snapshot)."""
+    creds = load_credentials()
+    if not credentials_ready(creds):
+        raise DnAuthError("Enter your DroppedNeedle admin username and password in Settings first.")
+    token = dn_login(creds["base_url"], creds["username"], creds["password"])
+    try:
+        data = fetch_export_json(creds["base_url"], token, refresh=refresh)
+    finally:
+        token = None  # drop the reference; never logged
+    entries = parse_export_data(data)
+    return entries, data
+
+
+def parse_export_data(data):
+    if data is None:
+        raise ValueError("Empty answer from DroppedNeedle.")
+    if isinstance(data, (dict, list)):
+        return parse_export(json.dumps(data))
+    return parse_export(str(data))
 
 
 # ---------------------------------------------------------------- import
@@ -500,3 +660,47 @@ def make_zip(entry, zips_dir):
             rel = (f"Disc {entry['tracks'][i]['disc']}/" if multi else "") + f.name
             z.write(f, f"{top}/{rel}")
     return str(zp)
+
+
+def download_entry_to_zip(entry, zips_dir, tag_mbids, progress=lambda s: None):
+    """Download every picked track into a temp tree, tag them, zip as Artist - Album.zip, then delete the tree.
+
+    Nothing is left in a standing output folder. Already-picked tracks are fetched again
+    if their earlier files were cleaned up (the usual case after a previous zip).
+    """
+    tmp_root = Path(tempfile.mkdtemp(prefix="dn-yt-work-"))
+    try:
+        any_ok = False
+        for ti, t in enumerate(entry["tracks"]):
+            s = t.setdefault("state", {})
+            if not s.get("pick"):
+                continue
+            s["status"] = "downloading"
+            s["progress"] = "starting"
+            s.pop("error", None)
+            s.pop("warning", None)
+            try:
+                path, warn = download_track(entry, ti, tmp_root, tag_mbids, progress)
+                s["status"] = "done"
+                s["file"] = path
+                s.pop("progress", None)
+                if warn:
+                    s["warning"] = warn
+                any_ok = True
+            except Exception as exc:  # noqa: BLE001
+                s["status"] = "error"
+                s["error"] = str(exc)[:300]
+                s.pop("progress", None)
+        if not any_ok:
+            raise RuntimeError("No tracks were downloaded.")
+        zp = make_zip(entry, zips_dir)
+        if not zp:
+            raise RuntimeError("The zip could not be created.")
+        return zp
+    finally:
+        for t in entry["tracks"]:
+            f = (t.get("state") or {}).get("file")
+            if f and str(f).startswith(str(tmp_root)):
+                t["state"]["file"] = None
+                t["state"]["in_zip"] = True
+        shutil.rmtree(tmp_root, ignore_errors=True)

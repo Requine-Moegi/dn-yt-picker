@@ -6,24 +6,23 @@
 <header>
   <img src="/icon.svg" width="28" height="28" alt="">
   <h1>DN YouTube Picker</h1>
-  <label class="btn primary">Open export file…<input id="file" type="file" accept=".json,.csv,application/json,text/csv" hidden></label>
-  <button id="btn-latest" class="btn" title="Import the newest wanted.json from your Downloads folder">Load newest from Downloads</button>
-  <a id="link-export" class="btn" href="#" target="_blank" rel="noopener" title="Opens the export in this browser, where you are signed in to DroppedNeedle. Save the page as wanted.json.">Get export</a>
-  <a id="link-refresh" class="btn" href="#" target="_blank" rel="noopener" title="Asks DroppedNeedle to rebuild the list, then shows the current snapshot. Wait a minute and press Get export again.">Rebuild export</a>
+  <button id="btn-refresh" class="btn primary" title="Load the Wanted list from DroppedNeedle">Refresh list</button>
+  <label class="btn" title="Fallback: import a saved wanted.json">Open export file…<input id="file" type="file" accept=".json,.csv,application/json,text/csv" hidden></label>
   <button id="btn-settings" class="btn">Settings</button>
-  <button id="btn-out" class="btn">Open output folder</button>
   <button id="btn-zips" class="btn">Open zips folder</button>
   <span class="grow"></span>
   <span id="ver" class="muted"></span>
   <button id="btn-quit" class="btn">Quit</button>
 </header>
 <div id="settings" class="panel" hidden>
-  <label>Output folder (Artist/Album/NN - Title.ext) <input id="s-out" size="60"></label>
-  <label>Zips folder (one .zip per album, for DN's upload) <input id="s-zips" size="60"></label>
-  <label>DroppedNeedle export URL <input id="s-export" size="80"></label>
+  <label>DroppedNeedle address <input id="s-base" size="50" placeholder="https://music.bloodstream-cafe.xyz"></label>
+  <label>DroppedNeedle admin username <input id="s-user" size="24" autocomplete="username"></label>
+  <label>DroppedNeedle password <input id="s-pass" type="password" size="24" autocomplete="current-password" placeholder="saved; leave blank to keep"></label>
+  <label>Zips folder (one .zip per album, for DN's upload) <input id="s-zips" size="50"></label>
   <label class="chk"><input id="s-mb" type="checkbox"> Write MusicBrainz IDs into the tags (helps DroppedNeedle recognise the album)</label>
-  <button id="s-save" class="btn primary">Save</button>
+  <button id="s-save" class="btn primary">Save and load list</button>
 </div>
+<div id="banner" class="banner" hidden></div>
 <div id="toast" hidden></div>
 <main>
   <aside>
@@ -31,7 +30,7 @@
     <div id="chips"><button data-f="all" class="chip on">All</button><button data-f="album" class="chip">Albums</button><button data-f="single" class="chip">Songs</button><button data-f="todo" class="chip">To do</button></div>
     <div id="list"></div>
   </aside>
-  <section id="detail"><p class="muted pad">Open the export file from DroppedNeedle (wanted.json) to begin.</p></section>
+  <section id="detail"><p class="muted pad">Enter your DroppedNeedle admin username and password in Settings, then press Save and load list.</p></section>
 </main>
 <script id="boot" type="application/json">null</script>
 <script src="/app.js"></script>

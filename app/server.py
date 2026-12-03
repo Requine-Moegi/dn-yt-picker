@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """dn-yt-picker: a small local web app (127.0.0.1 only) to find YouTube sources for
-songs DroppedNeedle could not get, and to file the picked audio ready for DN's import."""
+songs DroppedNeedle could not get, then pack the picked audio into a zip for DroppedNeedle's upload."""
 from __future__ import annotations
 
 import json
@@ -30,9 +30,11 @@ TOKEN = secrets.token_urlsafe(16)
 ST = core.load_state()
 search_pool = ThreadPoolExecutor(max_workers=3)
 dl_pool = ThreadPoolExecutor(max_workers=1)
-busy = {"search": 0, "download": 0}
+busy = {"search": 0, "download": 0, "fetch": 0}
 last_seen = {"t": time.time(), "ever": False}
 mpv = {"proc": None}
+fetch_state = {"error": None, "at": None, "count": None}
+_fetch_lock = threading.Lock()
 
 
 def persist():
@@ -69,42 +71,55 @@ def job_search(eid, ti, query=None):
 
 def job_download(eid):
     e = ST["entries"][eid]
-    out = ST["settings"]["out_dir"]
-    ok = failed = 0
-    for ti, t in enumerate(e["tracks"]):
-        s = t["state"]
-        if not s.get("pick") or s.get("status") == "done":
-            continue
-        s["status"] = "downloading"; s["progress"] = "starting"; s.pop("error", None); s.pop("warning", None)
-        try:
-            def prog(p, s=s):
-                s["progress"] = p
-            path, warn = core.download_track(e, ti, out, ST["settings"].get("tag_mbids", True), prog)
-            s["status"] = "done"; s["file"] = path; s.pop("progress", None)
-            if warn:
-                s["warning"] = warn
-            ok += 1
-        except Exception as exc:  # noqa: BLE001
-            s["status"] = "error"; s["error"] = str(exc)[:300]; s.pop("progress", None)
-            failed += 1
-        persist()
+    e.pop("zip_error", None)
     try:
-        z = core.make_zip(e, ST["settings"]["zips_dir"])
-        e["zip"] = z
+        def prog(msg, entry=e):
+            # attach the latest line to whichever track is downloading
+            for t in entry["tracks"]:
+                if t["state"].get("status") == "downloading":
+                    t["state"]["progress"] = msg
+        zp = core.download_entry_to_zip(e, ST["settings"]["zips_dir"], ST["settings"].get("tag_mbids", True), prog)
+        e["zip"] = zp
     except Exception as exc:  # noqa: BLE001
         e["zip_error"] = str(exc)[:200]
-    busy["download"] -= 1
-    persist()
+    finally:
+        busy["download"] -= 1
+        persist()
+
+
+def do_fetch(refresh=False):
+    """Pull the wanted list from DroppedNeedle and merge it. No secrets are stored in state."""
+    if not _fetch_lock.acquire(blocking=False):
+        return {"busy": True}
+    busy["fetch"] += 1
+    try:
+        entries, data = core.fetch_wanted(refresh=refresh)
+        added, updated = core.merge_import(ST, entries)
+        fetch_state["error"] = None
+        fetch_state["at"] = (data or {}).get("generated_at") if isinstance(data, dict) else None
+        fetch_state["count"] = len(entries)
+        persist()
+        return {"added": added, "updated": updated, "total": len(entries), "generated_at": fetch_state["at"],
+                "refreshing": bool(isinstance(data, dict) and data.get("refreshing"))}
+    except Exception as exc:  # noqa: BLE001
+        fetch_state["error"] = str(exc)[:300]
+        raise
+    finally:
+        busy["fetch"] -= 1
+        _fetch_lock.release()
 
 
 # ------------------------------------------------------------ API
 
 def view():
-    url, refresh = core.export_urls(ST["settings"].get("export_url"))
-    st = {"settings": ST["settings"], "order": ST["order"], "entries": ST["entries"],
-          "busy": busy["search"] > 0 or busy["download"] > 0,
+    pub = core.credentials_public()
+    settings = {k: v for k, v in ST["settings"].items() if k not in ("dn_password", "password")}
+    st = {"settings": settings, "order": ST["order"], "entries": ST["entries"],
+          "busy": busy["search"] > 0 or busy["download"] > 0 or busy["fetch"] > 0,
           "mpv": bool(shutil.which("mpv")), "ytdlp": ytdlp_version(),
-          "export_url": url, "export_refresh_url": refresh, "version": core.VERSION}
+          "version": core.VERSION,
+          "dn": {**pub, "fetching": busy["fetch"] > 0, "last_fetch_at": fetch_state["at"],
+                 "last_error": fetch_state["error"], "last_count": fetch_state["count"]}}
     return st
 
 
@@ -132,27 +147,27 @@ def api(path, body):
         persist()
         return {"added": added, "updated": updated, "total": len(entries)}
     if path == "/api/settings":
-        for k in ("out_dir", "zips_dir"):
-            if body.get(k):
-                ST["settings"][k] = str(Path(body[k]).expanduser())
+        if body.get("zips_dir"):
+            ST["settings"]["zips_dir"] = str(Path(body["zips_dir"]).expanduser())
         if "tag_mbids" in body:
             ST["settings"]["tag_mbids"] = bool(body["tag_mbids"])
-        if "export_url" in body:
-            url = str(body.get("export_url") or "").strip()
-            if url and not url.startswith(("https://", "http://")):
-                raise ValueError("The export URL must start with https:// or http://")
-            ST["settings"]["export_url"] = url or core.DEFAULT_EXPORT_URL
+        if "dn_base" in body or "dn_username" in body or "dn_password" in body:
+            base = body.get("dn_base")
+            if base is not None:
+                base = str(base).strip().rstrip("/")
+                if base and not base.startswith(("https://", "http://")):
+                    raise ValueError("The DroppedNeedle address must start with https:// or http://")
+                ST["settings"]["dn_base"] = base or core.DEFAULT_DN_BASE
+            core.save_credentials(
+                username=body.get("dn_username") if "dn_username" in body else core.load_credentials().get("username"),
+                password=body.get("dn_password") or "",
+                base_url=ST["settings"].get("dn_base"),
+                keep_password="dn_password" not in body or not body.get("dn_password"),
+            )
         persist()
-        return {"ok": True}
-    if path == "/api/import-latest":
-        found = core.find_latest_export()
-        if not found:
-            raise ValueError("No wanted.json (or similar) found in %s" % core.DOWNLOADS_DIR)
-        text = found.read_text(encoding="utf-8")
-        entries = core.parse_export(text)
-        added, updated = core.merge_import(ST, entries)
-        persist()
-        return {"added": added, "updated": updated, "total": len(entries), "path": str(found), "name": found.name}
+        return {"ok": True, "dn": core.credentials_public()}
+    if path == "/api/fetch":
+        return do_fetch(refresh=bool(body.get("refresh")))
     if path == "/api/search":
         eid = body["entry"]
         e = ST["entries"][eid]
@@ -231,10 +246,10 @@ def api(path, body):
     if path == "/api/download":
         eid = body["entry"]
         e = ST["entries"][eid]
-        if not any(t["state"].get("pick") and t["state"].get("status") != "done" for t in e["tracks"]):
-            raise ValueError("Nothing picked that still needs downloading.")
+        if not any(t["state"].get("pick") for t in e["tracks"]):
+            raise ValueError("Nothing picked to put in the zip.")
         for t in e["tracks"]:
-            if t["state"].get("pick") and t["state"].get("status") != "done":
+            if t["state"].get("pick"):
                 t["state"]["status"] = "queued"
         busy["download"] += 1
         dl_pool.submit(job_download, eid)
@@ -254,7 +269,7 @@ def api(path, body):
         stop_mpv()
         return {"ok": True}
     if path == "/api/open-folder":
-        target = body.get("which", "out_dir")
+        target = body.get("which", "zips_dir")
         p = Path(ST["settings"][target])
         p.mkdir(parents=True, exist_ok=True)
         subprocess.Popen(["xdg-open", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -358,6 +373,13 @@ def main():
         for t in e["tracks"]:
             if t["state"].get("status") in ("searching", "downloading", "queued"):
                 t["state"]["status"] = "found" if t["state"].get("cands") else ""
+    if core.credentials_ready():
+        def _boot():
+            try:
+                do_fetch(False)
+            except Exception as exc:  # noqa: BLE001
+                fetch_state["error"] = str(exc)[:300]
+        threading.Thread(target=_boot, daemon=True).start()
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     RUN_FILE.write_text(json.dumps({"port": PORT, "token": TOKEN, "pid": os.getpid()}))

@@ -6,7 +6,8 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
 tmp = Path(tempfile.mkdtemp(prefix="dn-yt-e2e-"))
-env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), XDG_STATE_HOME=str(tmp / "state"), DN_YT_PORT="47999")
+start = time.time()
+env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), XDG_STATE_HOME=str(tmp / "state"), XDG_CONFIG_HOME=str(tmp / "config"), DN_YT_PORT="47999")
 proc = subprocess.Popen([sys.executable, str(APP / "app/server.py"), "--no-browser"], env=env, stdout=subprocess.PIPE, text=True)
 line = proc.stdout.readline()
 tok = line.split("?t=")[1].strip()
@@ -20,7 +21,7 @@ def call(path, body=None):
 try:
     assert call("/api/state")["order"] == []
     print("import:", call("/api/import", {"text": (APP / "tests/sample_export.json").read_text()}))
-    call("/api/settings", {"out_dir": str(tmp / "out"), "zips_dir": str(tmp / "zips")})
+    call("/api/settings", {"zips_dir": str(tmp / "zips")})
     st = call("/api/state"); eid = st["order"][0]; print("entry:", eid)
     call("/api/search", {"entry": eid, "track": 0})
     for _ in range(60):
@@ -36,16 +37,29 @@ try:
         e = call("/api/state")["entries"][eid]; s = e["tracks"][0]["state"]
         if s.get("status") in ("done", "error"): break
         time.sleep(1)
-    print("download:", s.get("status"), s.get("error"), s.get("warning"), s.get("file"))
+    print("download:", s.get("status"), s.get("error"), s.get("warning"), "file", s.get("file"))
     assert s.get("status") == "done"
-    f = Path(s["file"]); print("size", f.stat().st_size, "ext", f.suffix)
-    import mutagen
+    assert not s.get("file"), "loose file path should be cleared after the zip is made"
+    zp = Path(e["zip"]); print("zip:", zp)
+    assert zp.is_file(), "missing zip"
+    import zipfile, mutagen
+    names = zipfile.ZipFile(zp).namelist(); print("zip names:", names)
+    assert names and names[0].endswith((".opus", ".m4a", ".mp3", ".ogg", ".flac"))
+    extract = tmp / "x"; extract.mkdir()
+    zipfile.ZipFile(zp).extractall(extract)
+    f = next(extract.rglob("*"))
+    while f.is_dir():
+        f = next(f.iterdir())
+    print("extracted", f, "size", f.stat().st_size)
     a = mutagen.File(f, easy=False); print("tags:", {k: str(v)[:60] for k, v in (a.tags or {}).items()})
     print("probe:", subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,bit_rate", "-of", "csv=p=0", str(f)], capture_output=True, text=True).stdout.strip())
-    print("zip:", e.get("zip"))
-    import zipfile; print(zipfile.ZipFile(e["zip"]).namelist())
-    print("tree:"); [print("  ", p.relative_to(tmp / "out")) for p in sorted((tmp / "out").rglob("*")) if p.is_file()]
-    print("leftover tmp dirs:", [p for p in Path(tempfile.gettempdir()).glob("dn-yt-*") if p != tmp and p.is_dir()])
+    loose = [p for p in (tmp / "out").rglob("*") if p.is_file()] if (tmp / "out").exists() else []
+    print("loose out files:", loose)
+    assert not loose
+    leftover = [p for p in Path(tempfile.gettempdir()).glob("dn-yt-work-*") if p.is_dir()]
+    leftover += [p for p in Path(tempfile.gettempdir()).glob("dn-yt-??????") if p.is_dir() and p.stat().st_mtime >= start]
+    print("leftover tmp dirs:", leftover)
+    assert not leftover, leftover
 finally:
     proc.terminate(); proc.wait(5); shutil.rmtree(tmp, ignore_errors=True)
     print("cleaned", tmp)

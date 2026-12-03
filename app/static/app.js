@@ -31,15 +31,30 @@ function entryProgress(e) {
 function entryDone(e) { const p = entryProgress(e); return p.n > 0 && p.done === p.n; }
 
 
-function setExportLinks(st) {
-  if ($("link-export")) $("link-export").href = st.export_url || "#";
-  if ($("link-refresh")) $("link-refresh").href = st.export_refresh_url || "#";
+function showBanner() {
+  const b = $("banner"); if (!b || !S) return;
+  const dn = S.dn || {};
+  if (dn.fetching && !S.order.length) {
+    b.hidden = false; b.className = "banner"; b.textContent = "Loading the Wanted list from DroppedNeedle…";
+    return;
+  }
+  if (dn.last_error) {
+    b.hidden = false; b.className = "banner err";
+    b.textContent = dn.last_error + (dn.configured ? "" : " Open Settings to enter your admin login.");
+    return;
+  }
+  if (!dn.configured && !S.order.length) {
+    b.hidden = false; b.className = "banner";
+    b.textContent = "First time: open Settings, enter your DroppedNeedle admin username and password, then Save and load list.";
+    return;
+  }
+  b.hidden = true; b.textContent = "";
 }
 async function refresh(force) {
   let st;
   try { st = await api("/api/state"); } catch (e) { $("ver").textContent = "disconnected: " + e.message; return; }
   const j = JSON.stringify(st);
-  S = st; $("ver").textContent = "v" + (st.version || "") + " · yt-dlp " + st.ytdlp; setExportLinks(st);
+  S = st; $("ver").textContent = "v" + (st.version || "") + " · yt-dlp " + st.ytdlp; showBanner();
   if (j !== lastJson || force) {
     lastJson = j;
     const ae = document.activeElement;
@@ -113,7 +128,16 @@ function trackBlock(e, ti) {
 function renderDetail() {
   const d = $("detail");
   const e = sel && S.entries[sel];
-  if (!e) { d.replaceChildren(h("p", { class: "muted pad" }, S.order.length ? "Pick an item on the left." : "Open the export file from DroppedNeedle (wanted.json) to begin.")); return; }
+  if (!e) {
+    let msg = "Pick an item on the left.";
+    if (!S.order.length) {
+      if (S.dn && S.dn.fetching) msg = "Loading the Wanted list from DroppedNeedle…";
+      else if (S.dn && S.dn.configured) msg = "No wanted albums just now. Press Refresh list if that seems wrong.";
+      else msg = "Enter your DroppedNeedle admin username and password in Settings, then press Save and load list.";
+    }
+    d.replaceChildren(h("p", { class: "muted pad" }, msg));
+    return;
+  }
   const p = entryProgress(e);
   const needDl = e.tracks.filter(t => t.state.pick && t.state.status !== "done").length;
   const pl = h("input", { placeholder: "playlist link (an album playlist on YouTube / YouTube Music)" });
@@ -127,14 +151,14 @@ function renderDetail() {
   else {
     bar.append(h("button", { onclick: () => act("/api/search", { entry: e.id }, r => `Searching ${r.queued} tracks…`) }, "Search all tracks"),
       h("button", { onclick: autoPick }, "Pick top match for the unpicked"),
-      h("button", { class: "primary", disabled: !needDl, onclick: () => act("/api/download", { entry: e.id }, "Download started") }, `Download picked (${needDl})`));
+      h("button", { class: "primary", disabled: !e.tracks.some(t => t.state.pick), onclick: () => act("/api/download", { entry: e.id }, "Downloading a zip of the picked tracks") }, "Download picked as zip"));
   }
-  bar.append(h("button", { onclick: () => confirm("Remove this item from the app's list? Files already downloaded stay.") && act("/api/remove", { entries: [e.id] }).then(() => { sel = null; render(); }) }, "Remove from list"));
+  bar.append(h("button", { onclick: () => confirm("Remove this item from the app's list? A zip already made stays in the zips folder.") && act("/api/remove", { entries: [e.id] }).then(() => { sel = null; render(); }) }, "Remove from list"));
   kids.push(bar);
   if (e.tracks.length > 1) kids.push(h("div", { class: "row" }, pl, h("button", { onclick: () => pl.value.trim() && act("/api/playlist", { entry: e.id, url: pl.value }, r => `Loaded ${r.entries} playlist entries as candidates`) }, "Load playlist as candidates")));
-  if (e.zip) kids.push(h("div", {}, "Zip for DroppedNeedle upload: ", h("span", { class: "path" }, e.zip)));
+  if (e.zip) kids.push(h("div", { class: "zipbox" }, "Zip for DroppedNeedle upload: ", h("span", { class: "path" }, e.zip),
+    h("button", { onclick: () => act("/api/open-folder", { which: "zips_dir" }) }, "Open folder")));
   if (e.zip_error) kids.push(h("div", { class: "bad" }, e.zip_error));
-  if (p.done) kids.push(h("div", { class: "muted" }, `Tree folder: ${S.settings.out_dir}`));
   e.tracks.forEach((_, ti) => kids.push(trackBlock(e, ti)));
   d.replaceChildren(...kids.filter(Boolean));
 }
@@ -157,14 +181,31 @@ $("file").addEventListener("change", async (ev) => {
 });
 $("filter").addEventListener("input", (e) => { filterText = e.target.value; renderList(); });
 $("chips").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; filterKind = b.dataset.f; document.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === b)); renderList(); });
-$("btn-settings").onclick = () => { const p = $("settings"); p.hidden = !p.hidden; $("s-out").value = S.settings.out_dir; $("s-zips").value = S.settings.zips_dir; $("s-export").value = S.settings.export_url || S.export_url || ""; $("s-mb").checked = S.settings.tag_mbids; };
-$("s-save").onclick = () => act("/api/settings", { out_dir: $("s-out").value, zips_dir: $("s-zips").value, export_url: $("s-export").value, tag_mbids: $("s-mb").checked }, "Saved");
-$("btn-latest").onclick = async () => {
-  const r = await act("/api/import-latest", {}, r => `Loaded ${r.name} (${r.total} items: ${r.added} new, ${r.updated} updated)`);
-  if (r && !sel && S.order.length) { sel = S.order[0]; render(); }
+$("btn-settings").onclick = () => {
+  const p = $("settings"); p.hidden = !p.hidden;
+  const dn = S.dn || {};
+  $("s-base").value = dn.base_url || S.settings.dn_base || "";
+  $("s-user").value = dn.username || "";
+  $("s-pass").value = "";
+  $("s-pass").placeholder = dn.has_password ? "saved; leave blank to keep" : "admin password";
+  $("s-zips").value = S.settings.zips_dir;
+  $("s-mb").checked = S.settings.tag_mbids;
 };
-$("btn-out").onclick = () => act("/api/open-folder", { which: "out_dir" });
+$("s-save").onclick = async () => {
+  const body = { zips_dir: $("s-zips").value, tag_mbids: $("s-mb").checked, dn_base: $("s-base").value, dn_username: $("s-user").value };
+  if ($("s-pass").value) body.dn_password = $("s-pass").value;
+  $("s-pass").value = "";
+  const saved = await act("/api/settings", body, "Saved");
+  if (saved && S.dn && S.dn.configured) {
+    const r = await act("/api/fetch", { refresh: false }, r => `Loaded ${r.total} items from DroppedNeedle (${r.added} new, ${r.updated} updated)`);
+    if (r && S.order.length) { sel = sel && S.entries[sel] ? sel : S.order[0]; render(); }
+  }
+};
+$("btn-refresh").onclick = async () => {
+  const r = await act("/api/fetch", { refresh: true }, r => `Loaded ${r.total} items from DroppedNeedle (${r.added} new, ${r.updated} updated)`);
+  if (r && S.order.length) { sel = sel && S.entries[sel] ? sel : S.order[0]; render(); }
+};
 $("btn-zips").onclick = () => act("/api/open-folder", { which: "zips_dir" });
 $("btn-quit").onclick = async () => { if (confirm("Quit the picker? Running downloads stop.")) { try { await api("/api/quit", {}); } catch (e) {} document.body.innerHTML = "<p style='padding:30px'>Stopped. You can close this tab.</p>"; } };
-try { const boot = JSON.parse($("boot").textContent); if (boot) { S = boot; lastJson = JSON.stringify(boot); $("ver").textContent = "v" + (boot.version || "") + " · yt-dlp " + boot.ytdlp; setExportLinks(boot); if (S.order.length) sel = S.order[0]; render(); } } catch (e) {}
+try { const boot = JSON.parse($("boot").textContent); if (boot) { S = boot; lastJson = JSON.stringify(boot); $("ver").textContent = "v" + (boot.version || "") + " · yt-dlp " + boot.ytdlp; showBanner(); if (S.order.length) sel = S.order[0]; render(); } } catch (e) {}
 refresh(true).then(() => { if (!sel && S && S.order.length) { sel = S.order[0]; render(); } });
