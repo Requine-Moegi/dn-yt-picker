@@ -1,0 +1,11 @@
+{
+ "format": "dn-wanted-export", "version": 1, "generated_at": "2026-12-03T16:00:00Z", "count": 2,
+ "counts": {"albums": 1, "singles": 1},
+ "entries": [
+  {"type": "single", "artist": "Ado", "album": "", "title": "Usseewa", "year": 2020, "mbid": "", "release_group_mbid": null, "artist_mbid": null,
+   "status": "failed", "last_error": "nothing found", "tracks": [{"disc": 1, "no": 1, "title": "Usseewa", "length_seconds": 205, "recording_mbid": null}]},
+  {"type": "album", "artist": "Puroperin", "album": "Test Album", "title": "Test Album", "year": 2020, "mbid": "", "status": "watching", "wanted_kind": "missing",
+   "tracks": [{"disc": 1, "no": 1, "title": "Girl with 3 Days Left to Live", "length_seconds": 231, "recording_mbid": null},
+              {"disc": 1, "no": 2, "title": "Another Song", "length_seconds": null, "recording_mbid": null}]}
+ ]
+}

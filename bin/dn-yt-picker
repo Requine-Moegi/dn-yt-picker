@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Launcher: opens the running picker in the browser, or starts it.
+APP="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+RUN="${XDG_STATE_HOME:-$HOME/.local/state}/dn-yt-picker/run.json"
+if [ -f "$RUN" ]; then
+  URL=$("$APP/venv/bin/python" - "$RUN" <<'PY'
+import json, os, sys, urllib.request
+try:
+    d = json.load(open(sys.argv[1])); os.kill(d["pid"], 0)
+    urllib.request.urlopen(f"http://127.0.0.1:{d['port']}/icon.svg", timeout=2)
+    print(f"http://127.0.0.1:{d['port']}/?t={d['token']}")
+except Exception:
+    pass
+PY
+)
+  if [ -n "$URL" ]; then xdg-open "$URL"; exit 0; fi
+fi
+exec "$APP/venv/bin/python" "$APP/app/server.py" "$@"

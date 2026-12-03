@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>DN YouTube Picker</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header>
+  <img src="/icon.svg" width="28" height="28" alt="">
+  <h1>DN YouTube Picker</h1>
+  <label class="btn primary">Open export file…<input id="file" type="file" accept=".json,.csv,application/json,text/csv" hidden></label>
+  <button id="btn-settings" class="btn">Settings</button>
+  <button id="btn-out" class="btn">Open output folder</button>
+  <button id="btn-zips" class="btn">Open zips folder</button>
+  <span class="grow"></span>
+  <span id="ver" class="muted"></span>
+  <button id="btn-quit" class="btn">Quit</button>
+</header>
+<div id="settings" class="panel" hidden>
+  <label>Output folder (Artist/Album/NN - Title.ext) <input id="s-out" size="60"></label>
+  <label>Zips folder (one .zip per album, for DN's upload) <input id="s-zips" size="60"></label>
+  <label class="chk"><input id="s-mb" type="checkbox"> Write MusicBrainz IDs into the tags (helps DroppedNeedle recognise the album)</label>
+  <button id="s-save" class="btn primary">Save</button>
+</div>
+<div id="toast" hidden></div>
+<main>
+  <aside>
+    <input id="filter" placeholder="Filter by artist or title">
+    <div id="chips"><button data-f="all" class="chip on">All</button><button data-f="album" class="chip">Albums</button><button data-f="single" class="chip">Songs</button><button data-f="todo" class="chip">To do</button></div>
+    <div id="list"></div>
+  </aside>
+  <section id="detail"><p class="muted pad">Open the export file from DroppedNeedle (wanted.json) to begin.</p></section>
+</main>
+<script id="boot" type="application/json">null</script>
+<script src="/app.js"></script>
+</body></html>
