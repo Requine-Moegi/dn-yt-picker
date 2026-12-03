@@ -1,7 +1,7 @@
 # DN YouTube Picker
 
 A small local app (runs on your PC only, opens in your browser) for songs and albums that
-DroppedNeedle (DN) could not get. You load the export from DN's `wanted-export` plugin, the app
+DroppedNeedle (DN) could not get. Version 1.0.1. You load the export from DN's `wanted-export` plugin, the app
 searches YouTube and YouTube Music with yt-dlp (no API key), you pick the best match for each song,
 and it downloads the audio in its native format (no transcoding), tags it and files it as
 
@@ -9,11 +9,6 @@ and it downloads the audio in its native format (no transcoding), tags it and fi
     <zips folder>/Artist - Album.zip                       (one zip per album, for DN's upload)
 
 Default folders: `~/Music/DN-YT-Import` and `~/Music/DN-YT-Import-zips` (change them under Settings).
-
-## Get the code
-
-    git clone https://github.com/Requine-Moegi/dn-yt-picker.git
-    cd dn-yt-picker
 
 ## Install (no sudo)
 
@@ -28,10 +23,17 @@ When searches or downloads start failing, run `~/Applications/dn-yt-picker/updat
 
 ## Use
 
-1. Get the export from DN (see the plugin notes: `wanted.json`).
-2. Start **DN YouTube Picker** from the app menu (or `~/Applications/dn-yt-picker/bin/dn-yt-picker`).
+1. Start **DN YouTube Picker** from the app menu (or `~/Applications/dn-yt-picker/bin/dn-yt-picker`).
    It opens in your browser at http://127.0.0.1:47865 (local only).
-3. **Open export file...** and choose `wanted.json` (the plugin's CSV works too). Albums and songs appear on the left.
+2. Get the export from DroppedNeedle (you must be signed in as admin in that same browser):
+   - Press **Get export** — opens
+     `https://music.bloodstream-cafe.xyz/api/v3/plugins/ext/wanted-export/export`.
+     Save the page as `wanted.json` in Downloads (the default name may be `export`).
+   - Press **Rebuild export** first if the list looks stale. That opens the same URL with `?refresh=1`,
+     which starts a new build. Wait about a minute, then press **Get export** again.
+   - The export URL can be changed under Settings.
+3. Press **Load newest from Downloads** to import the newest `wanted*.json` in `~/Downloads`, or
+   **Open export file…** and choose the file yourself (the plugin's CSV works too). Albums and songs appear on the left.
 4. Click an item. Press **Search all tracks** (or Search on one song). Each song shows up to 10 candidates with
    title, channel, length (green/yellow/red against the length DN knows), views, a score, and buttons:
    **Play here** (embedded player), **Play in mpv**, **Open on YouTube**.

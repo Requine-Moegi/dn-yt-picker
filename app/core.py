@@ -20,6 +20,9 @@ APP_NAME = "dn-yt-picker"
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / APP_NAME
 STATE_FILE = DATA_DIR / "state.json"
 DEFAULT_OUT = Path.home() / "Music" / "DN-YT-Import"
+DEFAULT_EXPORT_URL = "https://music.bloodstream-cafe.xyz/api/v3/plugins/ext/wanted-export/export"
+DOWNLOADS_DIR = Path.home() / "Downloads"
+VERSION = "1.0.1"
 
 _lock = threading.RLock()
 
@@ -28,7 +31,7 @@ _lock = threading.RLock()
 
 def _fresh_state():
     return {"version": 1, "settings": {"out_dir": str(DEFAULT_OUT), "zips_dir": str(DEFAULT_OUT) + "-zips",
-                                       "tag_mbids": True},
+                                       "tag_mbids": True, "export_url": DEFAULT_EXPORT_URL},
             "entries": {}, "order": []}
 
 
@@ -142,6 +145,49 @@ def merge_import(st, entries):
         st["entries"][e["id"]] = e
         updated += 1
     return added, updated
+
+
+
+def export_urls(base=None):
+    """(open url, rebuild url) for the plugin's export route."""
+    base = (base or DEFAULT_EXPORT_URL).strip() or DEFAULT_EXPORT_URL
+    if "refresh=" in base:
+        return base, base
+    sep = "&" if "?" in base else "?"
+    return base, base + sep + "refresh=1"
+
+
+def _looks_like_export(path: Path):
+    name = path.name.lower()
+    if name.startswith("wanted") or name.startswith("dn-wanted"):
+        return True
+    if not name.endswith((".json", ".csv")) and name != "export":
+        return False
+    try:
+        if path.stat().st_size > 20_000_000:
+            return False
+        head = path.read_text(encoding="utf-8", errors="replace")[:4000]
+    except Exception:
+        return False
+    return "dn-wanted-export" in head or (head.lstrip().startswith("{") and '"entries"' in head) or (
+        head.lstrip().startswith("type,artist,album")
+    )
+
+
+def find_latest_export(folder=None):
+    """Newest wanted*.json (or a recognised export) in ~/Downloads."""
+    folder = Path(folder or DOWNLOADS_DIR)
+    if not folder.is_dir():
+        return None
+    found = []
+    for pat in ("wanted*.json", "wanted*.csv", "dn-wanted*.json", "dn-wanted*.csv",
+                "export", "export.json", "export*.json"):
+        for pth in folder.glob(pat):
+            if pth.is_file() and _looks_like_export(pth):
+                found.append(pth)
+    if not found:
+        return None
+    return max(found, key=lambda pth: pth.stat().st_mtime)
 
 
 # ---------------------------------------------------------------- helpers

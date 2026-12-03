@@ -30,11 +30,16 @@ function entryProgress(e) {
 }
 function entryDone(e) { const p = entryProgress(e); return p.n > 0 && p.done === p.n; }
 
+
+function setExportLinks(st) {
+  if ($("link-export")) $("link-export").href = st.export_url || "#";
+  if ($("link-refresh")) $("link-refresh").href = st.export_refresh_url || "#";
+}
 async function refresh(force) {
   let st;
   try { st = await api("/api/state"); } catch (e) { $("ver").textContent = "disconnected: " + e.message; return; }
   const j = JSON.stringify(st);
-  S = st; $("ver").textContent = "yt-dlp " + st.ytdlp;
+  S = st; $("ver").textContent = "v" + (st.version || "") + " · yt-dlp " + st.ytdlp; setExportLinks(st);
   if (j !== lastJson || force) {
     lastJson = j;
     const ae = document.activeElement;
@@ -152,10 +157,14 @@ $("file").addEventListener("change", async (ev) => {
 });
 $("filter").addEventListener("input", (e) => { filterText = e.target.value; renderList(); });
 $("chips").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; filterKind = b.dataset.f; document.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === b)); renderList(); });
-$("btn-settings").onclick = () => { const p = $("settings"); p.hidden = !p.hidden; $("s-out").value = S.settings.out_dir; $("s-zips").value = S.settings.zips_dir; $("s-mb").checked = S.settings.tag_mbids; };
-$("s-save").onclick = () => act("/api/settings", { out_dir: $("s-out").value, zips_dir: $("s-zips").value, tag_mbids: $("s-mb").checked }, "Saved");
+$("btn-settings").onclick = () => { const p = $("settings"); p.hidden = !p.hidden; $("s-out").value = S.settings.out_dir; $("s-zips").value = S.settings.zips_dir; $("s-export").value = S.settings.export_url || S.export_url || ""; $("s-mb").checked = S.settings.tag_mbids; };
+$("s-save").onclick = () => act("/api/settings", { out_dir: $("s-out").value, zips_dir: $("s-zips").value, export_url: $("s-export").value, tag_mbids: $("s-mb").checked }, "Saved");
+$("btn-latest").onclick = async () => {
+  const r = await act("/api/import-latest", {}, r => `Loaded ${r.name} (${r.total} items: ${r.added} new, ${r.updated} updated)`);
+  if (r && !sel && S.order.length) { sel = S.order[0]; render(); }
+};
 $("btn-out").onclick = () => act("/api/open-folder", { which: "out_dir" });
 $("btn-zips").onclick = () => act("/api/open-folder", { which: "zips_dir" });
 $("btn-quit").onclick = async () => { if (confirm("Quit the picker? Running downloads stop.")) { try { await api("/api/quit", {}); } catch (e) {} document.body.innerHTML = "<p style='padding:30px'>Stopped. You can close this tab.</p>"; } };
-try { const boot = JSON.parse($("boot").textContent); if (boot) { S = boot; lastJson = JSON.stringify(boot); $("ver").textContent = "yt-dlp " + boot.ytdlp; if (S.order.length) sel = S.order[0]; render(); } } catch (e) {}
+try { const boot = JSON.parse($("boot").textContent); if (boot) { S = boot; lastJson = JSON.stringify(boot); $("ver").textContent = "v" + (boot.version || "") + " · yt-dlp " + boot.ytdlp; setExportLinks(boot); if (S.order.length) sel = S.order[0]; render(); } } catch (e) {}
 refresh(true).then(() => { if (!sel && S && S.order.length) { sel = S.order[0]; render(); } });

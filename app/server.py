@@ -100,9 +100,11 @@ def job_download(eid):
 # ------------------------------------------------------------ API
 
 def view():
+    url, refresh = core.export_urls(ST["settings"].get("export_url"))
     st = {"settings": ST["settings"], "order": ST["order"], "entries": ST["entries"],
           "busy": busy["search"] > 0 or busy["download"] > 0,
-          "mpv": bool(shutil.which("mpv")), "ytdlp": ytdlp_version()}
+          "mpv": bool(shutil.which("mpv")), "ytdlp": ytdlp_version(),
+          "export_url": url, "export_refresh_url": refresh, "version": core.VERSION}
     return st
 
 
@@ -135,8 +137,22 @@ def api(path, body):
                 ST["settings"][k] = str(Path(body[k]).expanduser())
         if "tag_mbids" in body:
             ST["settings"]["tag_mbids"] = bool(body["tag_mbids"])
+        if "export_url" in body:
+            url = str(body.get("export_url") or "").strip()
+            if url and not url.startswith(("https://", "http://")):
+                raise ValueError("The export URL must start with https:// or http://")
+            ST["settings"]["export_url"] = url or core.DEFAULT_EXPORT_URL
         persist()
         return {"ok": True}
+    if path == "/api/import-latest":
+        found = core.find_latest_export()
+        if not found:
+            raise ValueError("No wanted.json (or similar) found in %s" % core.DOWNLOADS_DIR)
+        text = found.read_text(encoding="utf-8")
+        entries = core.parse_export(text)
+        added, updated = core.merge_import(ST, entries)
+        persist()
+        return {"added": added, "updated": updated, "total": len(entries), "path": str(found), "name": found.name}
     if path == "/api/search":
         eid = body["entry"]
         e = ST["entries"][eid]

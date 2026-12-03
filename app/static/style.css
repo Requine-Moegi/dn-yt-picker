@@ -2,6 +2,7 @@
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
 header{display:flex;gap:8px;align-items:center;padding:8px 14px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
 h1{font-size:16px;margin:0 8px 0 0}.grow{flex:1}.muted{color:var(--mut)}.pad{padding:20px}
+a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .btn,button{background:#3a3436;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit}
 .btn:hover,button:hover{border-color:var(--acc)}.btn.primary,button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
 button:disabled{opacity:.45;cursor:default}

@@ -7,6 +7,9 @@
   <img src="/icon.svg" width="28" height="28" alt="">
   <h1>DN YouTube Picker</h1>
   <label class="btn primary">Open export file…<input id="file" type="file" accept=".json,.csv,application/json,text/csv" hidden></label>
+  <button id="btn-latest" class="btn" title="Import the newest wanted.json from your Downloads folder">Load newest from Downloads</button>
+  <a id="link-export" class="btn" href="#" target="_blank" rel="noopener" title="Opens the export in this browser, where you are signed in to DroppedNeedle. Save the page as wanted.json.">Get export</a>
+  <a id="link-refresh" class="btn" href="#" target="_blank" rel="noopener" title="Asks DroppedNeedle to rebuild the list, then shows the current snapshot. Wait a minute and press Get export again.">Rebuild export</a>
   <button id="btn-settings" class="btn">Settings</button>
   <button id="btn-out" class="btn">Open output folder</button>
   <button id="btn-zips" class="btn">Open zips folder</button>
@@ -17,6 +20,7 @@
 <div id="settings" class="panel" hidden>
   <label>Output folder (Artist/Album/NN - Title.ext) <input id="s-out" size="60"></label>
   <label>Zips folder (one .zip per album, for DN's upload) <input id="s-zips" size="60"></label>
+  <label>DroppedNeedle export URL <input id="s-export" size="80"></label>
   <label class="chk"><input id="s-mb" type="checkbox"> Write MusicBrainz IDs into the tags (helps DroppedNeedle recognise the album)</label>
   <button id="s-save" class="btn primary">Save</button>
 </div>
